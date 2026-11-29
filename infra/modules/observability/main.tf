@@ -109,6 +109,22 @@ resource "aws_cloudwatch_metric_alarm" "auth_bruteforce" {
   ok_actions    = [var.sns_topic_arn]
 }
 
+resource "aws_cloudwatch_metric_alarm" "http_5xx" {
+  alarm_name          = "${var.name_prefix}-http-5xx"
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  evaluation_periods  = 1
+  metric_name         = "Http5xxCount"
+  namespace           = "Tero/${var.environment}"
+  period              = 300
+  statistic           = "Sum"
+  threshold           = 5
+  treat_missing_data  = "notBreaching"
+  alarm_description   = "Se registraron 5 o más respuestas HTTP 5xx en los microservicios dentro de 5 minutos"
+
+  alarm_actions = [var.sns_topic_arn]
+  ok_actions    = [var.sns_topic_arn]
+}
+
 resource "aws_cloudwatch_dashboard" "main" {
   dashboard_name = "${var.name_prefix}-dashboard"
 
