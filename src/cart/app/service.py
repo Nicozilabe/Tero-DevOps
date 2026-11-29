@@ -27,6 +27,9 @@ class CartService(ABC):
     @abstractmethod
     def delete_item(self, customer_id: str, item_id: str) -> None: ...
 
+    def is_healthy(self) -> bool:
+        return True
+
 
 class InMemoryCartService(CartService):
     def __init__(self):

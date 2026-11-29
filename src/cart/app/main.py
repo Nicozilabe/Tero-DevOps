@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 import json
 import time
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator
 from app.config import settings
 from app.router import router
@@ -51,7 +52,13 @@ def topology():
 
 
 @app.get("/health")
-def health():
+def health(request: Request):
+    svc = getattr(request.app.state, "cart_service", None)
+    if svc is None or not svc.is_healthy():
+        return JSONResponse(
+            status_code=503,
+            content={"status": "DOWN", "service": "cart", "version": settings.app_version},
+        )
     return {"status": "UP", "service": "cart", "version": settings.app_version}
 
 
