@@ -43,6 +43,11 @@ output "rds_port" {
   value       = module.database.db_port
 }
 
+output "rds_username" {
+  description = "Usuario maestro de RDS PostgreSQL"
+  value       = module.database.db_username
+}
+
 output "sns_topic_arn" {
   description = "ARN del tópico SNS de alertas operativas"
   value       = module.serverless.sns_topic_arn

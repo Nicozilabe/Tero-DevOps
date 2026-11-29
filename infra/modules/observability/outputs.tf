@@ -15,5 +15,6 @@ output "alarm_names" {
     aws_cloudwatch_metric_alarm.rds_low_storage.alarm_name,
     aws_cloudwatch_metric_alarm.rds_high_connections.alarm_name,
     aws_cloudwatch_metric_alarm.auth_bruteforce.alarm_name,
+    aws_cloudwatch_metric_alarm.http_5xx.alarm_name,
   ]
 }

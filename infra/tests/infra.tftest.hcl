@@ -176,7 +176,7 @@ run "modulo_database_seguridad_y_backups" {
     allowed_security_group_ids = ["sg-eks-nodes"]
     db_instance_class          = "db.t3.micro"
     db_allocated_storage       = 20
-    db_name                    = "ordersdb"
+    db_name                    = "orders"
     db_username                = "tero_admin"
     db_password                = "CHANGE_ME_LOCAL_DB_TEST"
   }
@@ -197,7 +197,7 @@ run "modulo_database_seguridad_y_backups" {
   }
 }
 
-run "modulo_observability_cuatro_alarmas" {
+run "modulo_observability_cinco_alarmas" {
   command = plan
 
   module {
@@ -224,8 +224,8 @@ run "modulo_observability_cuatro_alarmas" {
   }
 
   assert {
-    condition     = length(output.alarm_names) == 4
-    error_message = "Deben configurarse 4 alarmas en CloudWatch (RDS + seguridad auth)."
+    condition     = length(output.alarm_names) == 5
+    error_message = "Deben configurarse 5 alarmas en CloudWatch (RDS, errores 5xx y seguridad auth)."
   }
 }
 
