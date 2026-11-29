@@ -23,6 +23,11 @@ output "db_name" {
   value       = aws_db_instance.this.db_name
 }
 
+output "db_username" {
+  description = "Usuario maestro de RDS"
+  value       = aws_db_instance.this.username
+}
+
 output "security_group_id" {
   description = "ID del Security Group de RDS"
   value       = aws_security_group.rds.id
