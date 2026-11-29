@@ -67,6 +67,48 @@ resource "aws_cloudwatch_metric_alarm" "rds_high_connections" {
   ok_actions    = [var.sns_topic_arn]
 }
 
+resource "aws_cloudwatch_log_metric_filter" "http_5xx" {
+  name           = "${var.name_prefix}-http-5xx"
+  pattern        = "{ $.status >= 500 }"
+  log_group_name = aws_cloudwatch_log_group.app.name
+
+  metric_transformation {
+    name          = "Http5xxCount"
+    namespace     = "Tero/${var.environment}"
+    value         = "1"
+    default_value = "0"
+  }
+}
+
+resource "aws_cloudwatch_log_metric_filter" "auth_login_failed" {
+  name           = "${var.name_prefix}-auth-login-failed"
+  pattern        = "{ $.event = \"auth_login_failed\" }"
+  log_group_name = aws_cloudwatch_log_group.app.name
+
+  metric_transformation {
+    name          = "AuthLoginFailedCount"
+    namespace     = "Tero/${var.environment}"
+    value         = "1"
+    default_value = "0"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "auth_bruteforce" {
+  alarm_name          = "${var.name_prefix}-auth-bruteforce"
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  evaluation_periods  = 1
+  metric_name         = "AuthLoginFailedCount"
+  namespace           = "Tero/${var.environment}"
+  period              = 300
+  statistic           = "Sum"
+  threshold           = 5
+  treat_missing_data  = "notBreaching"
+  alarm_description   = "Se detectaron 5 o más intentos fallidos de login en el panel admin dentro de 5 minutos"
+
+  alarm_actions = [var.sns_topic_arn]
+  ok_actions    = [var.sns_topic_arn]
+}
+
 resource "aws_cloudwatch_dashboard" "main" {
   dashboard_name = "${var.name_prefix}-dashboard"
 
@@ -136,6 +178,23 @@ resource "aws_cloudwatch_dashboard" "main" {
           metrics = [
             ["AWS/Lambda", "Invocations", "FunctionName", var.lambda_function_name],
             ["AWS/Lambda", "Errors", "FunctionName", var.lambda_function_name]
+          ]
+        }
+      },
+      {
+        type   = "metric"
+        x      = 0
+        y      = 12
+        width  = 24
+        height = 6
+        properties = {
+          title  = "Aplicación y Seguridad - Errores HTTP 5xx e Intentos Fallidos de Login"
+          region = var.aws_region
+          stat   = "Sum"
+          period = 300
+          metrics = [
+            ["Tero/${var.environment}", "Http5xxCount"],
+            ["Tero/${var.environment}", "AuthLoginFailedCount"]
           ]
         }
       }
