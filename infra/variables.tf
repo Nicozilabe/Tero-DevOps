@@ -91,7 +91,7 @@ variable "db_allocated_storage" {
 variable "db_name" {
   description = "Nombre de la base de datos inicial en RDS"
   type        = string
-  default     = "ordersdb"
+  default     = "orders"
 }
 
 variable "db_username" {
