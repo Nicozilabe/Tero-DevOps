@@ -39,7 +39,8 @@ jobs:
     needs: quality-gate
     if: ${{ !cancelled() && needs.quality-gate.result == 'success' && (github.event_name == 'push' || inputs.target_env == 'all' || inputs.target_env == 'dev') }}
     uses: ./.github/workflows/_deploy-env.yml
-    secrets: inherit
+    # Workflow reutilizable local del mismo repo; resuelve secrets por Environment.
+    secrets: inherit # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
     with:
       environment: dev
       image_tag: ${{ inputs.image_tag || github.sha }}
@@ -52,7 +53,8 @@ jobs:
     # !cancelled() permite el dispatch test cuando deploy-dev queda skipped.
     if: ${{ !cancelled() && needs.quality-gate.result == 'success' && ((github.event_name == 'workflow_dispatch' && inputs.target_env == 'test') || ((github.event_name == 'push' || inputs.target_env == 'all') && needs.deploy-dev.result == 'success')) }}
     uses: ./.github/workflows/_deploy-env.yml
-    secrets: inherit
+    # Workflow reutilizable local del mismo repo; resuelve secrets por Environment.
+    secrets: inherit # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
     with:
       environment: test
       image_tag: ${{ inputs.image_tag || github.sha }}
@@ -66,7 +68,8 @@ jobs:
     # eleccion manual explicita y exige que test termine correctamente.
     if: ${{ !cancelled() && needs.quality-gate.result == 'success' && github.event_name == 'workflow_dispatch' && (inputs.target_env == 'prod' || (inputs.target_env == 'all' && needs.deploy-test.result == 'success')) }}
     uses: ./.github/workflows/_deploy-env.yml
-    secrets: inherit
+    # Workflow reutilizable local del mismo repo; resuelve secrets por Environment.
+    secrets: inherit # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
     with:
       environment: prod
       image_tag: ${{ inputs.image_tag || github.sha }}
