@@ -1,0 +1,269 @@
+{
+  "info": {
+    "name": "Tero - Pruebas Funcionales y de Integración",
+    "description": "Suite de integración end-to-end entre UI, Admin, Catalog, Carts y Orders sobre Docker Compose o AWS EKS ALB.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080", "type": "string" },
+    { "key": "adminUrl", "value": "http://localhost:8081", "type": "string" },
+    { "key": "customerId", "value": "ci-smoke-customer", "type": "string" },
+    { "key": "productId", "value": "", "type": "string" },
+    { "key": "productName", "value": "", "type": "string" },
+    { "key": "productPrice", "value": "100", "type": "string" },
+    { "key": "orderId", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "1. Health Check - UI",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('UI /health responde HTTP 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "pm.test('UI devuelve status ok y version desplegada', function () {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.status).to.eql('ok');",
+              "  pm.expect(body.service).to.eql('ui');",
+              "  pm.expect(body.version).to.be.a('string').and.not.empty;",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/health",
+          "host": ["{{baseUrl}}"],
+          "path": ["health"]
+        }
+      }
+    },
+    {
+      "name": "2. Health Check - Admin",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Admin /health responde HTTP 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Admin devuelve status ok y version desplegada', function () {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.status).to.eql('ok');",
+              "  pm.expect(body.service).to.eql('admin');",
+              "  pm.expect(body.version).to.be.a('string').and.not.empty;",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{adminUrl}}/health",
+          "host": ["{{adminUrl}}"],
+          "path": ["health"]
+        }
+      }
+    },
+    {
+      "name": "3. Listar Productos - Catalog (vía UI proxy)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Catalog /api/catalog/products responde HTTP 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "pm.test('Catalog devuelve productos y guarda datos del primero', function () {",
+              "  const products = pm.response.json();",
+              "  pm.expect(products).to.be.an('array').that.is.not.empty;",
+              "  const first = products[0];",
+              "  pm.expect(first.id).to.be.a('string').and.not.empty;",
+              "  pm.expect(first.name).to.be.a('string').and.not.empty;",
+              "  pm.expect(first.price).to.be.a('number').and.above(0);",
+              "  pm.collectionVariables.set('productId', first.id);",
+              "  pm.collectionVariables.set('productName', first.name);",
+              "  pm.collectionVariables.set('productPrice', String(first.price));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/api/catalog/products",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "catalog", "products"]
+        }
+      }
+    },
+    {
+      "name": "4. Agregar Ítem al Carrito - Carts",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Carts POST item responde HTTP 201', function () {",
+              "  pm.response.to.have.status(201);",
+              "});",
+              "pm.test('Carts confirma el itemId agregado', function () {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.itemId).to.eql(pm.collectionVariables.get('productId'));",
+              "  pm.expect(body.quantity).to.be.at.least(1);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"itemId\": \"{{productId}}\",\n  \"quantity\": 1,\n  \"unitPrice\": {{productPrice}}\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/carts/{{customerId}}/items",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "carts", "{{customerId}}", "items"]
+        }
+      }
+    },
+    {
+      "name": "5. Consultar Carrito - Carts",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Carts GET carrito responde HTTP 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "pm.test('El carrito contiene el producto agregado', function () {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.customerId).to.eql(pm.collectionVariables.get('customerId'));",
+              "  const ids = body.items.map(function (i) { return i.itemId; });",
+              "  pm.expect(ids).to.include(pm.collectionVariables.get('productId'));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/api/carts/{{customerId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "carts", "{{customerId}}"]
+        }
+      }
+    },
+    {
+      "name": "6. Crear Orden - Orders",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Orders POST responde HTTP 201', function () {",
+              "  pm.response.to.have.status(201);",
+              "});",
+              "pm.test('Orders devuelve orden persistida con ID', function () {",
+              "  const order = pm.response.json();",
+              "  pm.expect(order.id).to.be.a('string').and.not.empty;",
+              "  pm.collectionVariables.set('orderId', order.id);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"shippingAddress\": {\n    \"firstName\": \"Test\",\n    \"lastName\": \"Tero\",\n    \"email\": \"smoke@tero.local\",\n    \"address1\": \"Cuareim 1451\",\n    \"address2\": \"\",\n    \"city\": \"Montevideo\",\n    \"state\": \"MO\",\n    \"zipCode\": \"11100\"\n  },\n  \"items\": [\n    {\n      \"productId\": \"{{productId}}\",\n      \"name\": \"{{productName}}\",\n      \"quantity\": 1,\n      \"price\": {{productPrice}}\n    }\n  ]\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/orders",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "orders"]
+        }
+      }
+    },
+    {
+      "name": "7. Verificar Orden Persistida - Orders",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Orders GET responde HTTP 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "pm.test('La orden creada figura en el listado de Orders', function () {",
+              "  const orders = pm.response.json();",
+              "  pm.expect(orders).to.be.an('array');",
+              "  const ids = orders.map(function (o) { return o.id; });",
+              "  pm.expect(ids).to.include(pm.collectionVariables.get('orderId'));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/api/orders",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "orders"]
+        }
+      }
+    },
+    {
+      "name": "8. Limpiar Carrito de Prueba - Carts",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Carts DELETE responde HTTP 202', function () {",
+              "  pm.response.to.have.status(202);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "DELETE",
+        "url": {
+          "raw": "{{baseUrl}}/api/carts/{{customerId}}",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "carts", "{{customerId}}"]
+        }
+      }
+    }
+  ]
+}
