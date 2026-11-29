@@ -1,0 +1,381 @@
+name: CD - Despliegue por ambiente
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: Ambiente destino (dev, test o prod)
+        type: string
+        required: true
+      image_tag:
+        description: Tag de las imagenes; SHA anterior junto con skip_build para rollback
+        type: string
+        required: true
+      skip_build:
+        description: Reutilizar las seis imagenes existentes en ECR
+        type: boolean
+        default: false
+      replicas:
+        type: string
+        default: "1"
+      enable_chaos:
+        type: string
+        default: "true"
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  K8S_NAMESPACE: tero
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  infra:
+    name: Terraform (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    defaults:
+      run:
+        working-directory: infra
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      TF_VAR_db_password: ${{ secrets.DB_PASSWORD }}
+      TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }}
+      TF_VAR_alert_webhook_url: ${{ secrets.ALERT_WEBHOOK_URL }}
+    outputs:
+      cluster_name: ${{ steps.tf-outputs.outputs.cluster_name }}
+      ecr_registry_url: ${{ steps.tf-outputs.outputs.ecr_registry_url }}
+      rds_address: ${{ steps.tf-outputs.outputs.rds_address }}
+      rds_username: ${{ steps.tf-outputs.outputs.rds_username }}
+      cloudwatch_dashboard_name: ${{ steps.tf-outputs.outputs.cloudwatch_dashboard_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Validar parametros antes de crear recursos
+        env:
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          REPLICAS: ${{ inputs.replicas }}
+          ENABLE_CHAOS: ${{ inputs.enable_chaos }}
+          SKIP_BUILD: ${{ inputs.skip_build }}
+        run: |
+          case "$ENVIRONMENT" in
+            dev|test|prod) ;;
+            *) echo "::error::Ambiente invalido"; exit 1 ;;
+          esac
+          [[ "$IMAGE_TAG" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]] || {
+            echo "::error::image_tag no es un tag de imagen valido"; exit 1;
+          }
+          [[ "$REPLICAS" =~ ^[1-9][0-9]*$ ]] || {
+            echo "::error::replicas debe ser un entero positivo"; exit 1;
+          }
+          [[ "$ENABLE_CHAOS" == "true" || "$ENABLE_CHAOS" == "false" ]] || {
+            echo "::error::enable_chaos debe ser true o false"; exit 1;
+          }
+          if [[ "$ENVIRONMENT" == "prod" && "$ENABLE_CHAOS" != "false" ]]; then
+            echo "::error::Chaos debe estar deshabilitado en prod"; exit 1
+          fi
+          if [[ "$ENVIRONMENT" == "prod" && ( "$GITHUB_EVENT_NAME" != "workflow_dispatch" || "$GITHUB_REF" != "refs/heads/main" ) ]]; then
+            echo "::error::Prod solo admite ejecucion manual desde main"; exit 1
+          fi
+          if [[ "$SKIP_BUILD" != "true" && "$IMAGE_TAG" != "$GITHUB_SHA" ]]; then
+            echo "::error::Un build nuevo debe usar el SHA actual; para un SHA anterior usar skip_build=true"; exit 1
+          fi
+          test -n "$TF_VAR_db_password" || {
+            echo "::error::Falta DB_PASSWORD en el Environment"; exit 1;
+          }
+
+      - name: Configurar credenciales AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Configurar Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Preparar bucket del state
+        id: backend
+        run: |
+          BUCKET="tero-tfstate-$(aws sts get-caller-identity --query Account --output text)"
+          if ! aws s3api head-bucket --bucket "$BUCKET" 2>/dev/null; then
+            aws s3api create-bucket --bucket "$BUCKET" --region "$AWS_REGION"
+          fi
+          aws s3api put-bucket-versioning --bucket "$BUCKET" \
+            --versioning-configuration Status=Enabled
+          echo "bucket=$BUCKET" >> "$GITHUB_OUTPUT"
+
+      - name: Terraform init
+        env:
+          BUCKET: ${{ steps.backend.outputs.bucket }}
+        run: |
+          terraform init -input=false \
+            -backend-config="bucket=$BUCKET" \
+            -backend-config="key=$ENVIRONMENT/terraform.tfstate"
+
+      - name: Terraform validate
+        run: terraform validate
+
+      - name: Terraform plan
+        run: terraform plan -input=false -var-file="envs/$ENVIRONMENT.tfvars" -out=tfplan
+
+      - name: Terraform apply
+        run: terraform apply -input=false -auto-approve tfplan
+
+      - name: Exportar outputs
+        id: tf-outputs
+        run: |
+          for output in cluster_name ecr_registry_url rds_address rds_username cloudwatch_dashboard_name; do
+            value=$(terraform output -raw "$output")
+            echo "$output=$value" >> "$GITHUB_OUTPUT"
+          done
+
+  build:
+    name: Build y push (${{ inputs.environment }}/${{ matrix.repo }})
+    needs: infra
+    if: ${{ !inputs.skip_build }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { dir: ui, repo: ui }
+          - { dir: admin, repo: admin }
+          - { dir: catalog, repo: catalog }
+          - { dir: cart, repo: carts }
+          - { dir: orders, repo: orders }
+          - { dir: checkout, repo: checkout }
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Configurar credenciales AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Configurar Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Construir y publicar imagen
+        uses: docker/build-push-action@v6
+        env:
+          DOCKER_BUILD_SUMMARY: "false"
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
+        with:
+          context: ./src/${{ matrix.dir }}
+          push: true
+          tags: ${{ needs.infra.outputs.ecr_registry_url }}/tero-${{ inputs.environment }}/${{ matrix.repo }}:${{ inputs.image_tag }}
+          cache-from: type=gha,scope=${{ matrix.dir }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.dir }}
+
+  deploy:
+    name: Kubernetes (${{ inputs.environment }})
+    needs: [infra, build]
+    if: ${{ always() && !cancelled() && needs.infra.result == 'success' && (needs.build.result == 'success' || (inputs.skip_build && needs.build.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    env:
+      CLUSTER_NAME: ${{ needs.infra.outputs.cluster_name }}
+      ECR_REGISTRY: ${{ needs.infra.outputs.ecr_registry_url }}
+      NAME_PREFIX: tero-${{ inputs.environment }}
+      IMAGE_TAG: ${{ inputs.image_tag }}
+      ENVIRONMENT: ${{ inputs.environment }}
+      RDS_ADDRESS: ${{ needs.infra.outputs.rds_address }}
+      DB_USER: ${{ needs.infra.outputs.rds_username }}
+      REPLICAS: ${{ inputs.replicas }}
+      ENABLE_CHAOS: ${{ inputs.enable_chaos }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Configurar credenciales AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Verificar las seis imagenes antes de modificar Kubernetes
+        run: |
+          for service in ui admin catalog carts orders checkout; do
+            aws ecr describe-images --repository-name "$NAME_PREFIX/$service" \
+              --image-ids "imageTag=$IMAGE_TAG" --query 'imageDetails[0].imageDigest' --output text
+          done
+
+      - name: Configurar kubeconfig
+        run: aws eks update-kubeconfig --region "$AWS_REGION" --name "$CLUSTER_NAME"
+
+      - name: Aplicar namespace y secretos del ambiente
+        env:
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+          ADMIN_JWT_SECRET: ${{ secrets.ADMIN_JWT_SECRET }}
+        run: |
+          for variable in DB_PASSWORD ADMIN_PASSWORD ADMIN_JWT_SECRET; do
+            test -n "${!variable}" || { echo "::error::Falta $variable en el Environment"; exit 1; }
+          done
+          kubectl apply -f k8s/00-namespace.yaml
+          kubectl create secret generic tero-secrets -n "$K8S_NAMESPACE" \
+            --from-literal="DB_PASSWORD=$DB_PASSWORD" \
+            --from-literal="ADMIN_PASSWORD=$ADMIN_PASSWORD" \
+            --from-literal="ADMIN_JWT_SECRET=$ADMIN_JWT_SECRET" \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Aplicar configuracion y Redis
+        run: |
+          for manifest in k8s/01-configmap.yaml k8s/02-redis.yaml; do
+            envsubst '${ECR_REGISTRY} ${NAME_PREFIX} ${IMAGE_TAG} ${ENVIRONMENT} ${AWS_REGION} ${RDS_ADDRESS} ${DB_USER} ${REPLICAS} ${ENABLE_CHAOS}' \
+              < "$manifest" | kubectl apply -f -
+          done
+
+      - name: Recrear db-init y esperar la inicializacion
+        run: |
+          kubectl delete job db-init -n "$K8S_NAMESPACE" --ignore-not-found --timeout=180s
+          kubectl apply -f k8s/03-db-init-job.yaml
+          kubectl wait --for=condition=complete job/db-init -n "$K8S_NAMESPACE" --timeout=180s
+
+      - name: Aplicar servicios, Ingress y Fluent Bit
+        run: |
+          for manifest in k8s/0[4-9]-*.yaml k8s/1[01]-*.yaml; do
+            envsubst '${ECR_REGISTRY} ${NAME_PREFIX} ${IMAGE_TAG} ${ENVIRONMENT} ${AWS_REGION} ${RDS_ADDRESS} ${DB_USER} ${REPLICAS} ${ENABLE_CHAOS}' \
+              < "$manifest" | kubectl apply -f -
+          done
+          # envFrom no reinicia pods cuando cambia solamente el ConfigMap o Secret.
+          kubectl rollout restart deployment/catalog deployment/carts deployment/orders \
+            deployment/checkout deployment/ui deployment/admin -n "$K8S_NAMESPACE"
+
+      - name: Esperar rollouts
+        run: |
+          for deployment in redis catalog carts orders checkout ui admin; do
+            kubectl rollout status "deployment/$deployment" -n "$K8S_NAMESPACE" --timeout=240s
+          done
+          kubectl rollout status daemonset/fluent-bit -n "$K8S_NAMESPACE" --timeout=240s
+
+      - name: Mostrar estado
+        if: always()
+        run: kubectl get deploy,pods,svc,ingress -n "$K8S_NAMESPACE" -o wide
+
+      - name: Diagnostico de despliegue
+        if: failure()
+        run: |
+          kubectl get events -n "$K8S_NAMESPACE" --sort-by=.lastTimestamp | tail -n 40 || true
+          kubectl logs job/db-init -n "$K8S_NAMESPACE" --tail=50 || true
+          kubectl describe ingress -n "$K8S_NAMESPACE" || true
+          kubectl logs -n kube-system deployment/aws-load-balancer-controller --tail=50 || true
+
+  validate:
+    name: Health y Newman (${{ inputs.environment }})
+    needs: [infra, deploy]
+    # El build omitido durante rollback no debe omitir tambien la validacion.
+    if: ${{ !cancelled() && needs.infra.result == 'success' && needs.deploy.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    env:
+      CLUSTER_NAME: ${{ needs.infra.outputs.cluster_name }}
+      IMAGE_TAG: ${{ inputs.image_tag }}
+      DASHBOARD: ${{ needs.infra.outputs.cloudwatch_dashboard_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Configurar credenciales AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Configurar kubeconfig
+        run: aws eks update-kubeconfig --region "$AWS_REGION" --name "$CLUSTER_NAME"
+
+      - name: Esperar hostname del ALB
+        id: alb
+        run: |
+          for attempt in $(seq 1 30); do
+            HOST=$(kubectl get ingress tero-ui -n "$K8S_NAMESPACE" \
+              -o jsonpath='{.status.loadBalancer.ingress[0].hostname}' 2>/dev/null || true)
+            if [[ -n "$HOST" ]]; then
+              echo "host=$HOST" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "[$attempt/30] Esperando hostname del ALB..."
+            sleep 10
+          done
+          echo "::error::El Ingress no obtuvo un ALB"; exit 1
+
+      - name: Esperar HTTP 200 y version desplegada en UI y Admin
+        env:
+          HOST: ${{ steps.alb.outputs.host }}
+        run: |
+          for attempt in $(seq 1 40); do
+            UI_CODE=$(curl -s --max-time 5 -o /tmp/tero-ui-health.json -w '%{http_code}' "http://$HOST/health" || true)
+            ADMIN_CODE=$(curl -s --max-time 5 -o /tmp/tero-admin-health.json -w '%{http_code}' "http://$HOST:8081/health" || true)
+            if [[ "$UI_CODE" == "200" && "$ADMIN_CODE" == "200" ]] && \
+              jq -e --arg version "$IMAGE_TAG" '.status == "ok" and .version == $version' /tmp/tero-ui-health.json >/dev/null && \
+              jq -e --arg version "$IMAGE_TAG" '.status == "ok" and .version == $version' /tmp/tero-admin-health.json >/dev/null; then
+              exit 0
+            fi
+            echo "[$attempt/40] UI=$UI_CODE Admin=$ADMIN_CODE; esperando version solicitada"
+            sleep 15
+          done
+          echo "::error::UI y Admin no respondieron correctamente con la version solicitada"; exit 1
+
+      - name: Configurar Node 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+
+      - name: Pruebas funcionales y de integracion
+        env:
+          HOST: ${{ steps.alb.outputs.host }}
+        run: |
+          npx --yes newman run tests/tero-integration.postman_collection.json \
+            --env-var "baseUrl=http://$HOST" \
+            --env-var "adminUrl=http://$HOST:8081" \
+            --timeout-request 10000 \
+            --reporters cli,junit --reporter-junit-export newman-results.xml
+
+      - name: Guardar resultados Newman
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: newman-${{ inputs.environment }}
+          path: newman-results.xml
+          if-no-files-found: ignore
+
+      - name: Publicar resumen
+        env:
+          HOST: ${{ steps.alb.outputs.host }}
+        run: |
+          {
+            echo "### Despliegue validado"
+            echo "- UI: http://$HOST"
+            echo "- Admin: http://$HOST:8081"
+            echo "- IMAGE_TAG: $IMAGE_TAG"
+            echo "- CloudWatch Dashboard: $DASHBOARD"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Diagnostico
+        if: failure()
+        run: |
+          kubectl get deploy,pods,svc,ingress -n "$K8S_NAMESPACE" -o wide || true
+          kubectl describe ingress -n "$K8S_NAMESPACE" || true
+          kubectl logs -n kube-system deployment/aws-load-balancer-controller --tail=50 || true

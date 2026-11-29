@@ -1,0 +1,72 @@
+name: CD - Deploy
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+    inputs:
+      target_env:
+        description: Ambiente a desplegar (all recorre dev, test y prod)
+        type: choice
+        options: [dev, test, prod, all]
+        default: dev
+        required: true
+      image_tag:
+        description: SHA anterior para rollback con skip_build; vacio usa el SHA actual
+        type: string
+        required: false
+      skip_build:
+        description: Usar imagenes existentes en ECR sin recompilar
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Compartido con destroy; ningun apply/destroy se interrumpe por otro run.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  quality-gate:
+    uses: ./.github/workflows/ci-security-quality.yml
+
+  deploy-dev:
+    needs: quality-gate
+    if: ${{ !cancelled() && needs.quality-gate.result == 'success' && (github.event_name == 'push' || inputs.target_env == 'all' || inputs.target_env == 'dev') }}
+    uses: ./.github/workflows/_deploy-env.yml
+    secrets: inherit
+    with:
+      environment: dev
+      image_tag: ${{ inputs.image_tag || github.sha }}
+      skip_build: ${{ inputs.skip_build || false }}
+      replicas: "1"
+      enable_chaos: ${{ 'true' }}
+
+  deploy-test:
+    needs: [quality-gate, deploy-dev]
+    # !cancelled() permite el dispatch test cuando deploy-dev queda skipped.
+    if: ${{ !cancelled() && needs.quality-gate.result == 'success' && ((github.event_name == 'workflow_dispatch' && inputs.target_env == 'test') || ((github.event_name == 'push' || inputs.target_env == 'all') && needs.deploy-dev.result == 'success')) }}
+    uses: ./.github/workflows/_deploy-env.yml
+    secrets: inherit
+    with:
+      environment: test
+      image_tag: ${{ inputs.image_tag || github.sha }}
+      skip_build: ${{ inputs.skip_build || false }}
+      replicas: "1"
+      enable_chaos: ${{ 'true' }}
+
+  deploy-prod:
+    needs: [quality-gate, deploy-test]
+    # Prod es manual: nunca se despliega por push. "all" tambien es una
+    # eleccion manual explicita y exige que test termine correctamente.
+    if: ${{ !cancelled() && needs.quality-gate.result == 'success' && github.event_name == 'workflow_dispatch' && (inputs.target_env == 'prod' || (inputs.target_env == 'all' && needs.deploy-test.result == 'success')) }}
+    uses: ./.github/workflows/_deploy-env.yml
+    secrets: inherit
+    with:
+      environment: prod
+      image_tag: ${{ inputs.image_tag || github.sha }}
+      skip_build: ${{ inputs.skip_build || false }}
+      replicas: "2"
+      enable_chaos: ${{ 'false' }}
