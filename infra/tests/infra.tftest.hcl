@@ -197,7 +197,7 @@ run "modulo_database_seguridad_y_backups" {
   }
 }
 
-run "modulo_observability_tres_alarmas" {
+run "modulo_observability_cuatro_alarmas" {
   command = plan
 
   module {
@@ -224,8 +224,8 @@ run "modulo_observability_tres_alarmas" {
   }
 
   assert {
-    condition     = length(output.alarm_names) == 3
-    error_message = "Deben configurarse al menos 3 alarmas en CloudWatch."
+    condition     = length(output.alarm_names) == 4
+    error_message = "Deben configurarse 4 alarmas en CloudWatch (RDS + seguridad auth)."
   }
 }
 
