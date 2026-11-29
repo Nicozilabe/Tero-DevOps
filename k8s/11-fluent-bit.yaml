@@ -49,8 +49,9 @@ data:
 
     [INPUT]
         Name              tail
-        Tag               tero.*
+        Tag               kube.*
         Path              /var/log/containers/*_tero_*.log
+        Exclude_Path      /var/log/containers/fluent-bit*_tero_*.log
         Parser            cri
         DB                /tmp/flb_tero.db
         Mem_Buf_Limit     5MB
@@ -59,7 +60,7 @@ data:
 
     [FILTER]
         Name                kubernetes
-        Match               tero.*
+        Match               kube.*
         Kube_URL            https://kubernetes.default.svc:443
         Merge_Log           On
         Keep_Log            Off
@@ -68,7 +69,7 @@ data:
 
     [OUTPUT]
         Name              cloudwatch_logs
-        Match             tero.*
+        Match             kube.*
         region            ${AWS_REGION}
         log_group_name    /tero/${ENVIRONMENT}/app
         log_stream_prefix eks-
