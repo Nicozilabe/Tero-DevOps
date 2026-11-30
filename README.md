@@ -74,6 +74,7 @@ Todos los microservicios devuelven `APP_VERSION` en `GET /health` y emiten logs 
 - Herramientas CLI locales (si se opera manualmente desde terminal):
   - `terraform >= 1.10`, `aws` CLI v2, `kubectl`, `helm >= 3`, `envsubst` (gettext) y `jq`
 - **GitHub Environments** configurados en el repositorio (`dev`, `test`, `prod`) con sus credenciales de sesión Learner Lab y secretos propios del ambiente.
+  - > **Importante (Learner Lab):** las credenciales temporales (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`) caducan al cerrar o vencer la sesión del laboratorio; renovalas en el GitHub Environment correspondiente antes de ejecutar `deploy.yaml` o `destroy.yaml`.
 
 ---
 
@@ -148,12 +149,13 @@ docker compose logs -f <servicio>
 | `AWS_ACCESS_KEY_ID` | Secret | Credencial temporal de Learner Lab de la cuenta del ambiente |
 | `AWS_SECRET_ACCESS_KEY` | Secret | Clave secreta de Learner Lab |
 | `AWS_SESSION_TOKEN` | Secret | Token de sesión de Learner Lab |
-| `TF_STATE_BUCKET` | Secret / Var | Bucket S3 remoto (`tero-tfstate-<account-id>`) |
 | `DB_PASSWORD` | Secret | Contraseña maestra de RDS (inyectada como `TF_VAR_db_password` y Kubernetes `Secret`) |
-| `ADMIN_USERNAME` | Secret / Var | Usuario administrador del panel web |
 | `ADMIN_PASSWORD` | Secret | Contraseña del panel admin (Kubernetes `Secret`) |
 | `ADMIN_JWT_SECRET` | Secret | Secreto de firma JWT (Kubernetes `Secret`) |
 | `ALERT_WEBHOOK_URL` | Secret (opcional) | Webhook HTTPS para reenvío de alertas desde Lambda (`TF_VAR_alert_webhook_url`) |
+| `ALERT_EMAIL` | Variable (opcional) | Email suscripto al tópico SNS de alertas (`vars.ALERT_EMAIL` → `TF_VAR_alert_email`) |
+
+> El nombre del bucket de estado (`tero-tfstate-<account-id>`) se calcula automáticamente con `aws sts get-caller-identity` en `_deploy-env.yml` y `destroy.yaml` (no requiere secret/variable adicional). El usuario administrador (`ADMIN_USERNAME`) se define en [`k8s/01-configmap.yaml`](./k8s/01-configmap.yaml) como `admin`.
 
 ---
 
@@ -182,7 +184,7 @@ terraform init
 terraform apply
 ```
 
-El valor devuelto en `tfstate_bucket_name` (`tero-tfstate-<account-id>`) se configura como `TF_STATE_BUCKET` en los GitHub Environments correspondientes. No se debe subir el `terraform.tfstate` local generado por este bootstrap (ya está cubierto por `.gitignore`).
+El output `tfstate_bucket_name` confirma el nombre creado (`tero-tfstate-<account-id>`), que los workflows de CD detectan automáticamente al ejecutar `terraform init`. No se debe subir el `terraform.tfstate` local generado por este bootstrap (ya está cubierto por `.gitignore`).
 
 ### Comandos manuales de Terraform (referencia)
 
@@ -223,12 +225,51 @@ Obligatorio en todo Pull Request hacia `main` mediante el status check **`Qualit
   - `dev` y `test` (cuenta de Axel) se despliegan en cadena ante `push` a `main` (excluyendo cambios en `docs/**` y `**.md`) o manualmente con `workflow_dispatch`.
   - `prod` (cuenta de Nicolás) queda bloqueado en `push` y se ejecuta únicamente por **`workflow_dispatch` desde la rama `main`** (validado por preflight) tras haber aprobado la revisión de PR correspondiente.
 - **Etapas de despliegue (`_deploy-env.yml`):**
-  1. Verificación del Quality Gate (CI) y compilación + push de las 6 imágenes a **Amazon ECR** con tag del commit (`GITHUB_SHA`).
-  2. `terraform apply` idempotente del ambiente e integración de `kubeconfig` sobre EKS.
-  3. Creación/actualización del `Secret` en Kubernetes, renderizado de `k8s/00-*.yaml` .. `k8s/11-*.yaml` con `envsubst`, ejecución del `Job db-init` (crea bases `catalogdb`, `cartdb`, `orders` y tablas de `init-db.sql`) y `kubectl rollout status`.
+  1. Verificación del Quality Gate (CI) y ejecución idempotente de **Terraform** (`networking`, `eks`, `alb_controller`, `ecr`, `database`, `serverless`, `observability`).
+  2. Compilación y push de las 6 imágenes a **Amazon ECR** con tag del commit (`GITHUB_SHA`) — este paso se omite si se ejecuta rollback con `skip_build=true`.
+  3. Conexión al clúster (`aws eks update-kubeconfig`), creación/actualización de `tero-secrets` en Kubernetes, renderizado de `k8s/00-*.yaml` .. `k8s/11-*.yaml` con `envsubst`, ejecución del `Job db-init` (crea bases `catalogdb`, `cartdb`, `orders` y tablas de `init-db.sql`) y espera de `kubectl rollout status`.
   4. Espera del DNS público del ALB, verificación de `/health` (HTTP 200 + `APP_VERSION` exacta) en UI (`:80`) y Admin (`:8081`) y ejecución de la suite E2E de **Newman** (`8/8`).
-- **Rollback:** ejecución manual de `deploy.yaml` indicando `environment` e `image_tag` de una imagen previa ya publicada en ECR (`skip_build`).
-- **Apagado seguro (`destroy.yaml`):** para preservar créditos de Learner Lab en `dev` y `test`, elimina primero el namespace `tero`, aguarda 60s a que AWS Load Balancer Controller libere el ALB/TargetGroups y luego ejecuta `terraform destroy`.
+
+### Operación manual vía GitHub Actions (`workflow_dispatch`)
+- **Desplegar o hacer rollback (`CD - Deploy` / `deploy.yaml`):**
+  - `target_env`: `dev`, `test`, `prod` o `all` (`prod` requiere ejecutar desde `main`).
+  - `image_tag`: vacío para usar el commit actual, o el SHA corto/largo de una imagen previa en ECR para hacer **rollback**.
+  - `skip_build`: marcar en `true` en caso de rollback para reutilizar las imágenes existentes en ECR sin recompilar.
+- **Apagar un ambiente (`CD - Destroy` / `destroy.yaml`):**
+  - `environment`: `dev`, `test` o `prod` (recomendado en `dev`/`test` fuera de uso para preservar créditos).
+  - `confirm`: escribir exactamente `destroy`. Elimina primero el namespace `tero`, aguarda 60s a que AWS Load Balancer Controller libere el ALB/TargetGroups y luego ejecuta `terraform destroy`.
+
+### Despliegue manual de manifiestos Kubernetes (referencia fuera de CI)
+
+```bash
+# 1. Configurar acceso al clúster EKS
+aws eks update-kubeconfig --region us-east-1 --name tero-<env>-eks
+
+# 2. Crear namespace y secreto de aplicación (inyectar valores sin guardarlos en archivos)
+kubectl apply -f k8s/00-namespace.yaml
+kubectl create secret generic tero-secrets -n tero \
+  --from-literal=DB_PASSWORD="<DB_PASSWORD>" \
+  --from-literal=ADMIN_PASSWORD="<ADMIN_PASSWORD>" \
+  --from-literal=ADMIN_JWT_SECRET="<ADMIN_JWT_SECRET>" \
+  --dry-run=client -o yaml | kubectl apply -f -
+
+# 3. Exportar outputs de Terraform / entorno y aplicar manifiestos base + db-init + servicios
+export ECR_REGISTRY="<ACCOUNT_ID>.dkr.ecr.us-east-1.amazonaws.com"
+export NAME_PREFIX="tero-<env>" IMAGE_TAG="<TAG>" ENVIRONMENT="<env>" AWS_REGION="us-east-1"
+export RDS_ADDRESS="<RDS_ENDPOINT_HOST>" DB_USER="tero_admin" REPLICAS="1" ENABLE_CHAOS="true"
+
+for f in k8s/01-configmap.yaml k8s/02-redis.yaml; do
+  envsubst '${ECR_REGISTRY} ${NAME_PREFIX} ${IMAGE_TAG} ${ENVIRONMENT} ${AWS_REGION} ${RDS_ADDRESS} ${DB_USER} ${REPLICAS} ${ENABLE_CHAOS}' < "$f" | kubectl apply -f -
+done
+kubectl apply -f k8s/03-db-init-job.yaml
+kubectl wait --for=condition=complete job/db-init -n tero --timeout=180s
+for f in k8s/0[4-9]-*.yaml k8s/1[01]-*.yaml; do
+  envsubst '${ECR_REGISTRY} ${NAME_PREFIX} ${IMAGE_TAG} ${ENVIRONMENT} ${AWS_REGION} ${RDS_ADDRESS} ${DB_USER} ${REPLICAS} ${ENABLE_CHAOS}' < "$f" | kubectl apply -f -
+done
+
+# 4. Obtener DNS público del ALB para acceder o correr Newman
+kubectl get ingress tero-ui -n tero -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'
+```
 
 ---
 
