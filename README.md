@@ -170,6 +170,20 @@ Toda la infraestructura AWS vive en `infra/` con 7 módulos reutilizables (`netw
 ### Servicio Serverless (`infra/modules/serverless`)
 Las alarmas de CloudWatch publican eventos hacia un tópico **Amazon SNS**, que invoca la función **AWS Lambda** `alert_handler.py` (Python 3.12, ejecutando con `LabRole`). La función parsea la alarma, adjunta el enlace al runbook operativo correspondiente, deja un log JSON estructurado en CloudWatch y envía notificación HTTPS opcional vía `ALERT_WEBHOOK_URL`.
 
+### Bootstrap del bucket S3 de estado remoto (una sola vez por cuenta AWS)
+
+Como Terraform necesita que el bucket de estado remoto exista antes de ejecutar `terraform init` sobre `infra/`, la carpeta [`infra/bootstrap/`](./infra/bootstrap/main.tf) provee un bloque independiente con estado local que crea el bucket `tero-tfstate-<account-id>` con versionado, cifrado `AES256` (sin KMS custom por Learner Lab) y bloqueo total de acceso público.
+
+Se ejecuta **una única vez** en la cuenta de **Axel** (`dev`/`test`) y **una única vez** en la cuenta de **Nicolás** (`prod`), cargando las credenciales temporales de Learner Lab en la terminal:
+
+```bash
+cd infra/bootstrap
+terraform init
+terraform apply
+```
+
+El valor devuelto en `tfstate_bucket_name` (`tero-tfstate-<account-id>`) se configura como `TF_STATE_BUCKET` en los GitHub Environments correspondientes. No se debe subir el `terraform.tfstate` local generado por este bootstrap (ya está cubierto por `.gitignore`).
+
 ### Comandos manuales de Terraform (referencia)
 
 ```bash
@@ -258,6 +272,7 @@ Se utiliza **GitHub Flow** (`main` protegida y siempre desplegable + ramas corta
 .
 ├── .github/workflows/       # Pipeline CI Shift-Left y workflows CD multi-ambiente
 ├── infra/                   # Terraform modular (7 módulos), .tfvars por ambiente y tests
+│   ├── bootstrap/           # Bootstrap único por cuenta AWS para crear el bucket S3 de tfstate
 │   ├── envs/                # dev.tfvars, test.tfvars, prod.tfvars
 │   ├── modules/             # networking, eks, alb_controller, ecr, database, serverless, observability
 │   └── tests/               # Pruebas unitarias nativas (infra.tftest.hcl)
