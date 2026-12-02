@@ -211,7 +211,7 @@ terraform apply -var-file="envs/<env>.tfvars"
 ## 6. Pipelines CI/CD y Despliegue en AWS EKS
 
 ### Pipeline CI Shift-Left (`.github/workflows/ci-security-quality.yml`)
-Obligatorio en todo Pull Request hacia `main` mediante el status check **`Quality Gate (Seguridad y Calidad)`** (100% gratuito en repositorio privado):
+Obligatorio en todo Pull Request hacia `main` mediante el status check **`Quality Gate (Seguridad y Calidad)`** (herramientas 100% abiertas y gratuitas):
 
 1. **Secret Scanning (`Gitleaks` + `.gitleaks.toml`):** 0 secretos en working tree ni en commits del PR (incluye regla custom contra credenciales heredadas).
 2. **SCA (`Trivy fs` + `.trivyignore`):** bloquea ante vulnerabilidades `CRITICAL` o `HIGH` (incluso sin parche disponible).
@@ -223,7 +223,7 @@ Obligatorio en todo Pull Request hacia `main` mediante el status check **`Qualit
 ### Estrategia CD Multi-Ambiente (`deploy.yaml`, `_deploy-env.yml`, `destroy.yaml`)
 - **Promoción controlada:**
   - `dev` y `test` (cuenta de Axel) se despliegan en cadena ante `push` a `main` (excluyendo cambios en `docs/**` y `**.md`) o manualmente con `workflow_dispatch`.
-  - `prod` (cuenta de Nicolás) queda bloqueado en `push` y se ejecuta únicamente por **`workflow_dispatch` desde la rama `main`** (validado por preflight) tras haber aprobado la revisión de PR correspondiente.
+  - `prod` (cuenta de Nicolás) queda bloqueado en `push` y exige disparo manual por **`workflow_dispatch` desde la rama `main`** (validado por preflight) más aprobación humana cruzada obligatoria (`Required Reviewers` + `Prevent self-review`) en el GitHub Environment `prod`, tras haber aprobado la revisión de PR correspondiente.
 - **Etapas de despliegue (`_deploy-env.yml`):**
   1. Verificación del Quality Gate (CI) y ejecución idempotente de **Terraform** (`networking`, `eks`, `alb_controller`, `ecr`, `database`, `serverless`, `observability`).
   2. Compilación y push de las 6 imágenes a **Amazon ECR** con tag del commit (`GITHUB_SHA`) — este paso se omite si se ejecuta rollback con `skip_build=true`.
@@ -307,7 +307,7 @@ El DaemonSet **Fluent Bit** (`k8s/11-fluent-bit.yaml`) recolecta los logs JSON d
 
 ## 9. Control de Versiones y Estructura del Repositorio
 
-Se utiliza **GitHub Flow** (`main` protegida y siempre desplegable + ramas cortas `feat/*`, `fix/*`, `docs/*` + Pull Requests con revisión cruzada obligatoria entre Nicolás y Axel). Las *Branch Protection Rules* sobre `main` impiden commits directos incluso a administradores y exigen al menos 1 aprobación ajena al autor más el check `Quality Gate (Seguridad y Calidad)` en verde.
+Se utiliza **GitHub Flow** (`main` protegida y siempre desplegable + ramas cortas `feat/*`, `fix/*`, `hotfix/*`, `docs/*` + Pull Requests con revisión cruzada obligatoria entre Nicolás y Axel). Las *Branch Protection Rules* sobre `main` exigen Pull Request obligatorio, al menos 1 aprobación de revisión y el check `Quality Gate (Seguridad y Calidad)` en verde con rama actualizada (*Require branches to be up to date*).
 
 ```text
 .
