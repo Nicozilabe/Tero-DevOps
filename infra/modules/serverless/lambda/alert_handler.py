@@ -9,13 +9,13 @@ from typing import Any
 from urllib.parse import urlsplit
 
 RUNBOOK_HINTS: tuple[tuple[str, str], ...] = (
-    ("cpu", "Revisar consultas lentas o loops en RDS/EKS (docs/RUNBOOKS.md#rds-cpu)."),
-    ("storage", "Liberar tablas temporales o ampliar volumen RDS gp3 (docs/RUNBOOKS.md#rds-storage)."),
-    ("connections", "Verificar pool de conexiones en catalog/orders/cart/admin (docs/RUNBOOKS.md#rds-connections)."),
-    ("5xx", "Inspeccionar logs JSON de pods y estado del Target Group ALB (docs/RUNBOOKS.md#alb-5xx)."),
-    ("auth", "Revisar eventos auth_login_failed en CloudWatch Logs (docs/RUNBOOKS.md#auth-bruteforce)."),
+    ("cpu", "Revisar consultas lentas o loops en RDS/EKS (README.md, Sección 8)."),
+    ("storage", "Liberar tablas temporales o ampliar volumen RDS gp3 (README.md, Sección 8)."),
+    ("connections", "Verificar pool de conexiones en catalog/orders/cart/admin (README.md, Sección 8)."),
+    ("5xx", "Inspeccionar logs JSON de pods y estado del Target Group ALB (README.md, Sección 8)."),
+    ("auth", "Revisar eventos auth_login_failed en CloudWatch Logs (README.md, Sección 8)."),
 )
-DEFAULT_RUNBOOK_HINT = "Consultar CloudWatch Dashboard y estado de pods en EKS (docs/RUNBOOKS.md)."
+DEFAULT_RUNBOOK_HINT = "Consultar CloudWatch Dashboard y estado de pods en EKS (README.md, Sección 8)."
 
 
 def _resolve_runbook_hint(alarm_name: str) -> str:
