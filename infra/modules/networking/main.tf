@@ -23,8 +23,6 @@ resource "aws_subnet" "public" {
   availability_zone       = var.availability_zones[count.index]
   map_public_ip_on_launch = true
 
-  # Tags requeridos por el AWS Load Balancer Controller para descubrir
-  # las subredes donde crear el ALB internet-facing.
   tags = {
     Name                                        = "${var.vpc_name}-public-${count.index + 1}"
     "kubernetes.io/role/elb"                    = "1"
@@ -52,8 +50,6 @@ resource "aws_route_table_association" "public" {
   route_table_id = aws_route_table.public.id
 }
 
-# Subredes privadas para aislar RDS PostgreSQL sin ruta directa a Internet
-# ni NAT Gateway (ahorro de costos/EIPs en AWS Academy Learner Lab).
 resource "aws_subnet" "private" {
   count                   = length(var.private_subnets)
   vpc_id                  = aws_vpc.main.id

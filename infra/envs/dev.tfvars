@@ -1,5 +1,3 @@
-# Ambiente DEV — Cuenta AWS Academy de Axel
-# Los secretos (ej. TF_VAR_db_password) se inyectan por variables de entorno desde GitHub Environment "dev".
 aws_region   = "us-east-1"
 project_name = "tero"
 environment  = "dev"

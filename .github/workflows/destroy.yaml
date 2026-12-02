@@ -67,8 +67,6 @@ jobs:
         run: |
           CLUSTER=$(terraform output -raw cluster_name 2>/dev/null || true)
           if [[ -n "$CLUSTER" ]]; then
-            # No continuar destruyendo el controller si falla el acceso o la
-            # limpieza del namespace: podria dejar el ALB y la VPC bloqueados.
             aws eks update-kubeconfig --region "$AWS_REGION" --name "$CLUSTER"
             kubectl delete namespace "$K8S_NAMESPACE" --ignore-not-found --timeout=5m
             echo "Esperando a que el controller elimine el ALB..."

@@ -16,8 +16,6 @@ terraform {
     }
   }
 
-  # El bucket y la key se pasan en "terraform init -backend-config=..."
-  # siguiendo el patrón de AC2 (bucket tero-tfstate-<account-id>, key <env>/terraform.tfstate).
   backend "s3" {
     region       = "us-east-1"
     encrypt      = true
@@ -25,8 +23,6 @@ terraform {
   }
 }
 
-# Las credenciales se toman del entorno (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,
-# AWS_SESSION_TOKEN) configurado en cada GitHub Environment.
 provider "aws" {
   region = var.aws_region
 
