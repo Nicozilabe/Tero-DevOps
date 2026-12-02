@@ -160,7 +160,8 @@ def handle_semgrep(json_path: str) -> int:
     workflow_findings: list[dict[str, Any]] = []
     for r in results:
         path = r.get("path", "")
-        if path.startswith(".github/workflows/"):
+        sev = (r.get("extra") or {}).get("severity", "INFO").upper()
+        if path.startswith(".github/workflows/") and sev != "ERROR":
             workflow_findings.append(r)
         else:
             app_findings.append(r)

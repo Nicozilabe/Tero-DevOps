@@ -9,10 +9,14 @@ on:
       - main
       - "feat/*"
       - "fix/*"
+      - "chore/*"
+      - "docs/*"
   workflow_dispatch:
+  workflow_call:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # github.workflow toma el nombre del caller cuando este CI es reutilizado.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:

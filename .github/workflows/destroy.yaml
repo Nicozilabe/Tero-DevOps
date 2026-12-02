@@ -1,0 +1,79 @@
+name: CD - Destroy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Ambiente a destruir
+        type: choice
+        options: [dev, test, prod]
+        required: true
+      confirm:
+        description: 'Escribir "destroy" para confirmar'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  K8S_NAMESPACE: tero
+
+jobs:
+  destroy:
+    name: Terraform destroy (${{ inputs.environment }})
+    if: inputs.confirm == 'destroy'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: infra
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      TF_VAR_db_password: ${{ secrets.DB_PASSWORD }}
+      TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }}
+      TF_VAR_alert_webhook_url: ${{ secrets.ALERT_WEBHOOK_URL }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Configurar credenciales AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Configurar Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Terraform init
+        run: |
+          BUCKET="tero-tfstate-$(aws sts get-caller-identity --query Account --output text)"
+          terraform init -input=false \
+            -backend-config="bucket=$BUCKET" \
+            -backend-config="key=$ENVIRONMENT/terraform.tfstate"
+
+      - name: Borrar namespace y esperar la eliminacion del ALB
+        run: |
+          CLUSTER=$(terraform output -raw cluster_name 2>/dev/null || true)
+          if [[ -n "$CLUSTER" ]]; then
+            # No continuar destruyendo el controller si falla el acceso o la
+            # limpieza del namespace: podria dejar el ALB y la VPC bloqueados.
+            aws eks update-kubeconfig --region "$AWS_REGION" --name "$CLUSTER"
+            kubectl delete namespace "$K8S_NAMESPACE" --ignore-not-found --timeout=5m
+            echo "Esperando a que el controller elimine el ALB..."
+            sleep 60
+          fi
+
+      - name: Terraform destroy
+        run: terraform destroy -input=false -var-file="envs/$ENVIRONMENT.tfvars" -auto-approve
