@@ -12,9 +12,6 @@ resource "aws_eks_cluster" "this" {
   }
 }
 
-# AL2023 deja el hop limit de IMDS en 1, lo que impide que los pods lean las
-# credenciales del nodo. En AWS Academy no se puede crear OIDC ni roles para IRSA,
-# por lo que los nodos propagan LabRole vía IMDS usando hop limit = 2.
 resource "aws_launch_template" "nodes" {
   name_prefix = "${var.node_group_name}-"
 

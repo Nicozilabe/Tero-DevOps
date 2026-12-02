@@ -3,8 +3,6 @@ locals {
   cluster_name = local.name_prefix
 }
 
-# En AWS Academy Learner Lab no se permite crear roles IAM custom:
-# se reutiliza siempre el rol preexistente LabRole.
 data "aws_iam_role" "labrole" {
   name = "LabRole"
 }
@@ -32,8 +30,6 @@ module "eks" {
   node_min_size      = var.node_min_size
   node_max_size      = var.node_max_size
 
-  # Las rutas a internet deben existir antes de que los nodos se registren en el clúster
-  # y mantenerse activas mientras se destruye el Node Group.
   depends_on = [module.networking]
 }
 
@@ -43,7 +39,6 @@ module "alb_controller" {
   aws_region   = var.aws_region
   vpc_id       = module.networking.vpc_id
 
-  # El controller necesita nodos activos para programarse en kube-system.
   depends_on = [module.eks]
 }
 

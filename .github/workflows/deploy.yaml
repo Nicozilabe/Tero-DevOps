@@ -26,7 +26,6 @@ on:
 permissions:
   contents: read
 
-# Compartido con destroy; ningun apply/destroy se interrumpe por otro run.
 concurrency:
   group: deploy
   cancel-in-progress: false
@@ -39,7 +38,6 @@ jobs:
     needs: quality-gate
     if: ${{ !cancelled() && needs.quality-gate.result == 'success' && (github.event_name == 'push' || inputs.target_env == 'all' || inputs.target_env == 'dev') }}
     uses: ./.github/workflows/_deploy-env.yml
-    # Workflow reutilizable local del mismo repo; resuelve secrets por Environment.
     secrets: inherit # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
     with:
       environment: dev
@@ -50,10 +48,8 @@ jobs:
 
   deploy-test:
     needs: [quality-gate, deploy-dev]
-    # !cancelled() permite el dispatch test cuando deploy-dev queda skipped.
     if: ${{ !cancelled() && needs.quality-gate.result == 'success' && ((github.event_name == 'workflow_dispatch' && inputs.target_env == 'test') || ((github.event_name == 'push' || inputs.target_env == 'all') && needs.deploy-dev.result == 'success')) }}
     uses: ./.github/workflows/_deploy-env.yml
-    # Workflow reutilizable local del mismo repo; resuelve secrets por Environment.
     secrets: inherit # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
     with:
       environment: test
@@ -64,11 +60,8 @@ jobs:
 
   deploy-prod:
     needs: [quality-gate, deploy-test]
-    # Prod es manual: nunca se despliega por push. "all" tambien es una
-    # eleccion manual explicita y exige que test termine correctamente.
     if: ${{ !cancelled() && needs.quality-gate.result == 'success' && github.event_name == 'workflow_dispatch' && (inputs.target_env == 'prod' || (inputs.target_env == 'all' && needs.deploy-test.result == 'success')) }}
     uses: ./.github/workflows/_deploy-env.yml
-    # Workflow reutilizable local del mismo repo; resuelve secrets por Environment.
     secrets: inherit # nosemgrep: yaml.github-actions.security.secrets-inherit.secrets-inherit
     with:
       environment: prod

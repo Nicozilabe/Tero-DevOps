@@ -1,5 +1,3 @@
-# Ambiente TEST — Cuenta AWS Academy de Axel (VPC y state aislados de dev)
-# Los secretos (ej. TF_VAR_db_password) se inyectan por variables de entorno desde GitHub Environment "test".
 aws_region   = "us-east-1"
 project_name = "tero"
 environment  = "test"

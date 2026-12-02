@@ -70,7 +70,7 @@ Todos los microservicios devuelven `APP_VERSION` en `GET /health` y emiten logs 
 - Dos cuentas de **AWS Academy Learner Lab** (`us-east-1`) con rol `LabRole` disponible:
   - Cuenta de **Axel:** ambientes `dev` y `test` (VPCs separadas)
   - Cuenta de **Nicolás:** ambiente `prod`
-- Un bucket S3 en cada cuenta AWS para el estado remoto de Terraform con patrón `tero-tfstate-<account-id>` (versionado y cifrado habilitados).
+- Un bucket S3 en cada cuenta AWS para el estado remoto de Terraform con patrón `tero-tfstate-<account-id>` (**creado y versionado automáticamente por `_deploy-env.yml`** en el primer despliegue; no requiere creación manual previa para CI/CD).
 - Herramientas CLI locales (si se opera manualmente desde terminal):
   - `terraform >= 1.10`, `aws` CLI v2, `kubectl`, `helm >= 3`, `envsubst` (gettext) y `jq`
 - **GitHub Environments** configurados en el repositorio (`dev`, `test`, `prod`) con sus credenciales de sesión Learner Lab y secretos propios del ambiente.
@@ -172,11 +172,11 @@ Toda la infraestructura AWS vive en `infra/` con 7 módulos reutilizables (`netw
 ### Servicio Serverless (`infra/modules/serverless`)
 Las alarmas de CloudWatch publican eventos hacia un tópico **Amazon SNS**, que invoca la función **AWS Lambda** `alert_handler.py` (Python 3.12, ejecutando con `LabRole`). La función parsea la alarma, adjunta el enlace al runbook operativo correspondiente, deja un log JSON estructurado en CloudWatch y envía notificación HTTPS opcional vía `ALERT_WEBHOOK_URL`.
 
-### Bootstrap del bucket S3 de estado remoto (una sola vez por cuenta AWS)
+### Bootstrap del bucket S3 de estado remoto (automático en CD / opcional manual)
 
-Como Terraform necesita que el bucket de estado remoto exista antes de ejecutar `terraform init` sobre `infra/`, la carpeta [`infra/bootstrap/`](./infra/bootstrap/main.tf) provee un bloque independiente con estado local que crea el bucket `tero-tfstate-<account-id>` con versionado, cifrado `AES256` (sin KMS custom por Learner Lab) y bloqueo total de acceso público.
+Al desplegar mediante GitHub Actions, [`_deploy-env.yml`](./.github/workflows/_deploy-env.yml) verifica si existe `tero-tfstate-<account-id>`, lo crea automáticamente y habilita el versionado antes de ejecutar `terraform init`, por lo que **no necesitás crear los buckets manualmente** para usar `CD - Deploy`.
 
-Se ejecuta **una única vez** en la cuenta de **Axel** (`dev`/`test`) y **una única vez** en la cuenta de **Nicolás** (`prod`), cargando las credenciales temporales de Learner Lab en la terminal:
+Si necesitás inicializar Terraform de forma 100% manual desde tu terminal **antes** de cualquier corrida de `CD - Deploy`, la carpeta [`infra/bootstrap/`](./infra/bootstrap/main.tf) provee un bloque Terraform independiente con estado local que crea el bucket `tero-tfstate-<account-id>` con versionado, cifrado `AES256` (sin KMS custom por Learner Lab) y bloqueo total de acceso público:
 
 ```bash
 cd infra/bootstrap
@@ -184,7 +184,7 @@ terraform init
 terraform apply
 ```
 
-El output `tfstate_bucket_name` confirma el nombre creado (`tero-tfstate-<account-id>`), que los workflows de CD detectan automáticamente al ejecutar `terraform init`. No se debe subir el `terraform.tfstate` local generado por este bootstrap (ya está cubierto por `.gitignore`).
+El output `tfstate_bucket_name` confirma el nombre creado (`tero-tfstate-<account-id>`). No se debe subir el `terraform.tfstate` local generado por este bootstrap (ya está cubierto por `.gitignore`).
 
 ### Comandos manuales de Terraform (referencia)
 

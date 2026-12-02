@@ -257,7 +257,6 @@ jobs:
             envsubst '${ECR_REGISTRY} ${NAME_PREFIX} ${IMAGE_TAG} ${ENVIRONMENT} ${AWS_REGION} ${RDS_ADDRESS} ${DB_USER} ${REPLICAS} ${ENABLE_CHAOS}' \
               < "$manifest" | kubectl apply -f -
           done
-          # envFrom no reinicia pods cuando cambia solamente el ConfigMap o Secret.
           kubectl rollout restart deployment/catalog deployment/carts deployment/orders \
             deployment/checkout deployment/ui deployment/admin -n "$K8S_NAMESPACE"
 
@@ -283,7 +282,6 @@ jobs:
   validate:
     name: Health y Newman (${{ inputs.environment }})
     needs: [infra, deploy]
-    # El build omitido durante rollback no debe omitir tambien la validacion.
     if: ${{ !cancelled() && needs.infra.result == 'success' && needs.deploy.result == 'success' }}
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
@@ -344,6 +342,7 @@ jobs:
           node-version: "22"
 
       - name: Pruebas funcionales y de integracion
+        id: newman
         env:
           HOST: ${{ steps.alb.outputs.host }}
         run: |
@@ -351,27 +350,99 @@ jobs:
             --env-var "baseUrl=http://$HOST" \
             --env-var "adminUrl=http://$HOST:8081" \
             --timeout-request 10000 \
-            --reporters cli,junit --reporter-junit-export newman-results.xml
+            --reporters cli,junit,json \
+            --reporter-junit-export newman-results.xml \
+            --reporter-json-export newman-results.json
 
       - name: Guardar resultados Newman
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: newman-${{ inputs.environment }}
-          path: newman-results.xml
+          path: |
+            newman-results.xml
+            newman-results.json
           if-no-files-found: ignore
 
       - name: Publicar resumen
+        if: always()
         env:
           HOST: ${{ steps.alb.outputs.host }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          DASHBOARD: ${{ needs.infra.outputs.cloudwatch_dashboard_name }}
         run: |
           {
-            echo "### Despliegue validado"
-            echo "- UI: http://$HOST"
-            echo "- Admin: http://$HOST:8081"
-            echo "- IMAGE_TAG: $IMAGE_TAG"
-            echo "- CloudWatch Dashboard: $DASHBOARD"
+            echo "### 🚀 Despliegue — \`$ENVIRONMENT\`"
+            echo ""
+            if [[ -n "$HOST" ]]; then
+              echo "| Recurso | URL / Valor |"
+              echo "|---|---|"
+              echo "| **Tienda (UI)** | http://$HOST |"
+              echo "| **Health UI** | http://$HOST/health |"
+              echo "| **Panel Admin** | http://$HOST:8081 |"
+              echo "| **Health Admin** | http://$HOST:8081/health |"
+              echo "| **IMAGE_TAG** | \`$IMAGE_TAG\` |"
+              echo "| **CloudWatch Dashboard** | \`$DASHBOARD\` |"
+            else
+              echo "⚠️ No se obtuvo hostname del ALB en esta corrida."
+            fi
+            echo ""
           } >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ -f newman-results.json ]]; then
+            python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+
+          data = json.loads(Path("newman-results.json").read_text(encoding="utf-8"))
+          run = data.get("run", {})
+          stats = run.get("stats", {})
+          req_stats = stats.get("requests", {})
+          ass_stats = stats.get("assertions", {})
+          total_req = req_stats.get("total", 0)
+          failed_req = req_stats.get("failed", 0)
+          total_ass = ass_stats.get("total", 0)
+          failed_ass = ass_stats.get("failed", 0)
+          executions = run.get("executions", [])
+
+          ok_all = (failed_req == 0 and failed_ass == 0 and len(run.get("failures", [])) == 0)
+          badge = "✅ Pass" if ok_all else "❌ Fail"
+          print(f"### 🧪 Pruebas Funcionales y de Integración (Postman / Newman) — {badge}")
+          print("")
+          print(f"- **Requests:** {total_req - failed_req}/{total_req} OK ({failed_req} fallidos)")
+          print(f"- **Assertions:** {total_ass - failed_ass}/{total_ass} OK ({failed_ass} fallidas)")
+          print("")
+          print("| # | Request | Método | HTTP | Tiempo | Assertions | Estado |")
+          print("|---|---|---|---|---|---|---|")
+
+          failed_details = []
+          for idx, ex in enumerate(executions, start=1):
+              name = str(ex.get("item", {}).get("name", f"Request {idx}")).replace("|", "/")
+              method = ex.get("request", {}).get("method", "-")
+              resp = ex.get("response") or {}
+              code = resp.get("code", "ERR")
+              ms = resp.get("responseTime", "-")
+              assertions = ex.get("assertions") or []
+              ass_fail = [a for a in assertions if a.get("error")]
+              ass_ok = len(assertions) - len(ass_fail)
+              req_err = ex.get("requestError")
+              row_ok = (not req_err) and (len(ass_fail) == 0) and (code != "ERR")
+              row_status = "✅ Pass" if row_ok else "❌ Fail"
+              print(f"| {idx} | {name} | `{method}` | `{code}` | {ms} ms | {ass_ok}/{len(assertions)} | {row_status} |")
+              if req_err:
+                  failed_details.append(f"- **{name}** (error de red): `{req_err}`")
+              for a in ass_fail:
+                  msg = (a.get("error") or {}).get("message", "Assertion fallida")
+                  failed_details.append(f"- **{name}** — *{a.get('assertion', '')}*: `{msg}`")
+
+          if failed_details:
+              print("")
+              print("#### Detalle de fallos")
+              for line in failed_details:
+                  print(line)
+          PY
+          fi
 
       - name: Diagnostico
         if: failure()
