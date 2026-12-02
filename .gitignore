@@ -11,6 +11,7 @@ secrets/
 AGENTS.md
 DECISIONES.md
 Obligatorio-*.pdf
+evidencia/
 
 # Terraform
 **/.terraform/
