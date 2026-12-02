@@ -8,7 +8,8 @@ RUN CGO_ENABLED=1 GOOS=linux go build -ldflags="-s -w" -o /catalog .
 
 FROM alpine:3.23 AS runtime
 WORKDIR /app
-RUN apk add --no-cache ca-certificates \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates \
     && addgroup -g 10001 -S appgroup \
     && adduser -u 10001 -S appuser -G appgroup
 COPY --from=builder --chown=appuser:appgroup /catalog ./catalog
