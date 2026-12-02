@@ -9,7 +9,7 @@ resource "aws_db_subnet_group" "this" {
 
 resource "aws_security_group" "rds" {
   name        = "${var.name_prefix}-rds-sg"
-  description = "Permite tráfico PostgreSQL únicamente desde el clúster EKS"
+  description = "Permite trafico PostgreSQL unicamente desde el cluster EKS"
   vpc_id      = var.vpc_id
 
   ingress {
