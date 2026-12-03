@@ -196,6 +196,8 @@ jobs:
           sudo apt-get install -y -qq trivy
 
       - name: Escanear imagen antes de publicar (Trivy)
+        env:
+          IMAGE_REF: ${{ needs.infra.outputs.ecr_registry_url }}/tero-${{ inputs.environment }}/${{ matrix.repo }}:${{ inputs.image_tag }}
         run: |
           trivy image \
             --severity CRITICAL,HIGH \
@@ -203,10 +205,12 @@ jobs:
             --ignorefile .trivyignore \
             --format table \
             --exit-code 1 \
-            "${{ needs.infra.outputs.ecr_registry_url }}/tero-${{ inputs.environment }}/${{ matrix.repo }}:${{ inputs.image_tag }}"
+            "$IMAGE_REF"
 
       - name: Publicar imagen escaneada en ECR
-        run: docker push "${{ needs.infra.outputs.ecr_registry_url }}/tero-${{ inputs.environment }}/${{ matrix.repo }}:${{ inputs.image_tag }}"
+        env:
+          IMAGE_REF: ${{ needs.infra.outputs.ecr_registry_url }}/tero-${{ inputs.environment }}/${{ matrix.repo }}:${{ inputs.image_tag }}
+        run: docker push "$IMAGE_REF"
 
   deploy:
     name: Kubernetes (${{ inputs.environment }})
