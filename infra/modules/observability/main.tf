@@ -93,6 +93,34 @@ resource "aws_cloudwatch_log_metric_filter" "auth_login_failed" {
   }
 }
 
+resource "aws_cloudwatch_log_metric_filter" "http_request_latency" {
+  name           = "${var.name_prefix}-http-request-latency"
+  pattern        = "{ $.duration_ms = * && $.service = * }"
+  log_group_name = aws_cloudwatch_log_group.app.name
+
+  metric_transformation {
+    name       = "RequestLatencyMs"
+    namespace  = "Tero/${var.environment}"
+    value      = "$.duration_ms"
+    unit       = "Milliseconds"
+    dimensions = { Service = "$.service" }
+  }
+}
+
+resource "aws_cloudwatch_log_metric_filter" "http_request_count" {
+  name           = "${var.name_prefix}-http-request-count"
+  pattern        = "{ $.status = * && $.service = * }"
+  log_group_name = aws_cloudwatch_log_group.app.name
+
+  metric_transformation {
+    name       = "RequestCount"
+    namespace  = "Tero/${var.environment}"
+    value      = "1"
+    unit       = "Count"
+    dimensions = { Service = "$.service" }
+  }
+}
+
 resource "aws_cloudwatch_metric_alarm" "auth_bruteforce" {
   alarm_name          = "${var.name_prefix}-auth-bruteforce"
   comparison_operator = "GreaterThanOrEqualToThreshold"
@@ -120,6 +148,26 @@ resource "aws_cloudwatch_metric_alarm" "http_5xx" {
   threshold           = 5
   treat_missing_data  = "notBreaching"
   alarm_description   = "Se registraron 5 o más respuestas HTTP 5xx en los microservicios dentro de 5 minutos"
+
+  alarm_actions = [var.sns_topic_arn]
+  ok_actions    = [var.sns_topic_arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "high_latency" {
+  alarm_name          = "${var.name_prefix}-ui-high-latency"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 2
+  metric_name         = "RequestLatencyMs"
+  namespace           = "Tero/${var.environment}"
+  period              = 300
+  extended_statistic  = "p95"
+  threshold           = 2000
+  treat_missing_data  = "notBreaching"
+  alarm_description   = "La latencia p95 del servicio ui superó 2000 ms durante 10 minutos"
+
+  dimensions = {
+    Service = "ui"
+  }
 
   alarm_actions = [var.sns_topic_arn]
   ok_actions    = [var.sns_topic_arn]
@@ -211,6 +259,48 @@ resource "aws_cloudwatch_dashboard" "main" {
           metrics = [
             ["Tero/${var.environment}", "Http5xxCount"],
             ["Tero/${var.environment}", "AuthLoginFailedCount"]
+          ]
+        }
+      },
+      {
+        type   = "metric"
+        x      = 0
+        y      = 18
+        width  = 12
+        height = 6
+        properties = {
+          title  = "Microservicios - Latencia p95 (ms)"
+          region = var.aws_region
+          stat   = "p95"
+          period = 60
+          metrics = [
+            ["Tero/${var.environment}", "RequestLatencyMs", "Service", "ui"],
+            ["Tero/${var.environment}", "RequestLatencyMs", "Service", "admin"],
+            ["Tero/${var.environment}", "RequestLatencyMs", "Service", "catalog"],
+            ["Tero/${var.environment}", "RequestLatencyMs", "Service", "cart"],
+            ["Tero/${var.environment}", "RequestLatencyMs", "Service", "orders"],
+            ["Tero/${var.environment}", "RequestLatencyMs", "Service", "checkout"]
+          ]
+        }
+      },
+      {
+        type   = "metric"
+        x      = 12
+        y      = 18
+        width  = 12
+        height = 6
+        properties = {
+          title  = "Microservicios - Throughput (Requests / min)"
+          region = var.aws_region
+          stat   = "Sum"
+          period = 60
+          metrics = [
+            ["Tero/${var.environment}", "RequestCount", "Service", "ui"],
+            ["Tero/${var.environment}", "RequestCount", "Service", "admin"],
+            ["Tero/${var.environment}", "RequestCount", "Service", "catalog"],
+            ["Tero/${var.environment}", "RequestCount", "Service", "cart"],
+            ["Tero/${var.environment}", "RequestCount", "Service", "orders"],
+            ["Tero/${var.environment}", "RequestCount", "Service", "checkout"]
           ]
         }
       }
