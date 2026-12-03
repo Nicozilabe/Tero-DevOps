@@ -197,7 +197,7 @@ run "modulo_database_seguridad_y_backups" {
   }
 }
 
-run "modulo_observability_cinco_alarmas" {
+run "modulo_observability_seis_alarmas" {
   command = plan
 
   module {
@@ -224,8 +224,18 @@ run "modulo_observability_cinco_alarmas" {
   }
 
   assert {
-    condition     = length(output.alarm_names) == 5
-    error_message = "Deben configurarse 5 alarmas en CloudWatch (RDS, errores 5xx y seguridad auth)."
+    condition     = length(output.alarm_names) == 6
+    error_message = "Deben configurarse 6 alarmas en CloudWatch (RDS, errores 5xx, seguridad auth y latencia p95)."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_metric_filter.http_request_latency.metric_transformation[0].dimensions["Service"] == "$.service"
+    error_message = "El filtro de latencia debe incluir la dimensión Service extraída de $.service."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.high_latency.extended_statistic == "p95"
+    error_message = "La alarma de latencia debe evaluar el percentil p95."
   }
 }
 
