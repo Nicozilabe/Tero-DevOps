@@ -172,17 +172,45 @@ jobs:
       - name: Configurar Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Construir y publicar imagen
+      - name: Construir imagen local
         uses: docker/build-push-action@v6
         env:
           DOCKER_BUILD_SUMMARY: "false"
           DOCKER_BUILD_RECORD_UPLOAD: "false"
         with:
           context: ./src/${{ matrix.dir }}
-          push: true
+          load: true
+          push: false
           tags: ${{ needs.infra.outputs.ecr_registry_url }}/tero-${{ inputs.environment }}/${{ matrix.repo }}:${{ inputs.image_tag }}
           cache-from: type=gha,scope=${{ matrix.dir }}
           cache-to: type=gha,mode=max,scope=${{ matrix.dir }}
+
+      - name: Instalar Trivy CLI oficial (repositorio APT firmado)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq wget gnupg
+          sudo install -m 0755 -d /etc/apt/keyrings
+          wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | sudo gpg --dearmor -o /etc/apt/keyrings/trivy.gpg
+          echo "deb [signed-by=/etc/apt/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" | sudo tee /etc/apt/sources.list.d/trivy.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq trivy
+
+      - name: Escanear imagen antes de publicar (Trivy)
+        env:
+          IMAGE_REF: ${{ needs.infra.outputs.ecr_registry_url }}/tero-${{ inputs.environment }}/${{ matrix.repo }}:${{ inputs.image_tag }}
+        run: |
+          trivy image \
+            --severity CRITICAL,HIGH \
+            --ignore-unfixed=false \
+            --ignorefile .trivyignore \
+            --format table \
+            --exit-code 1 \
+            "$IMAGE_REF"
+
+      - name: Publicar imagen escaneada en ECR
+        env:
+          IMAGE_REF: ${{ needs.infra.outputs.ecr_registry_url }}/tero-${{ inputs.environment }}/${{ matrix.repo }}:${{ inputs.image_tag }}
+        run: docker push "$IMAGE_REF"
 
   deploy:
     name: Kubernetes (${{ inputs.environment }})
