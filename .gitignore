@@ -49,3 +49,7 @@ src/orders/orders
 Thumbs.db
 .vscode/
 .idea/
+
+# Archivos de entrega empaquetados
+*.zip
+*.rar

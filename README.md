@@ -243,7 +243,7 @@ Obligatorio en todo Pull Request hacia `main` mediante el status check **`Qualit
 
 ```bash
 # 1. Configurar acceso al clúster EKS
-aws eks update-kubeconfig --region us-east-1 --name tero-<env>-eks
+aws eks update-kubeconfig --region us-east-1 --name tero-<env>
 
 # 2. Crear namespace y secreto de aplicación (inyectar valores sin guardarlos en archivos)
 kubectl apply -f k8s/00-namespace.yaml
