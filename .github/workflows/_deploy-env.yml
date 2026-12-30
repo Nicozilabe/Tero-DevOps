@@ -181,6 +181,8 @@ jobs:
           context: ./src/${{ matrix.dir }}
           load: true
           push: false
+          pull: true
+          no-cache-filters: runtime
           tags: ${{ needs.infra.outputs.ecr_registry_url }}/tero-${{ inputs.environment }}/${{ matrix.repo }}:${{ inputs.image_tag }}
           cache-from: type=gha,scope=${{ matrix.dir }}
           cache-to: type=gha,mode=max,scope=${{ matrix.dir }}
