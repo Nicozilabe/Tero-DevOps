@@ -386,6 +386,8 @@ jobs:
           context: ./src/${{ matrix.service }}
           load: true
           push: false
+          pull: true
+          no-cache-filters: runtime
           tags: tero-${{ matrix.service }}:ci
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
